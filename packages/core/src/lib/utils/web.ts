@@ -1,6 +1,7 @@
 import * as cookie from "../vendored/cookie.js"
 import { UnknownAction } from "../../errors.js"
 import { setLogger } from "./logger.js"
+import { detectOrigin } from "./detect-origin.js"
 
 import type {
   AuthAction,
@@ -37,6 +38,20 @@ export async function toInternalRequest(
 
     const url = new URL(req.url)
 
+    // Detect origin from X-Forwarded-* headers when in a trusted environment
+    const headers = Object.fromEntries(req.headers)
+    const forwardedHost = headers["x-forwarded-host"] ?? headers.host
+    const forwardedProto = headers["x-forwarded-proto"]
+    const detectedOrigin = detectOrigin(forwardedHost, forwardedProto)
+
+    // Update URL with detected origin if available
+    if (detectedOrigin) {
+      const trustedUrl = new URL(detectedOrigin)
+      url.protocol = trustedUrl.protocol
+      url.host = trustedUrl.host
+      url.port = trustedUrl.port
+    }
+
     const { action, providerId } = parseActionAndProviderId(
       url.pathname,
       config.basePath
@@ -47,7 +62,7 @@ export async function toInternalRequest(
       action,
       providerId,
       method: req.method,
-      headers: Object.fromEntries(req.headers),
+      headers,
       body: req.body ? await getBody(req) : undefined,
       cookies: parseCookie(req.headers.get("cookie") ?? "") ?? {},
       error: url.searchParams.get("error") ?? undefined,
